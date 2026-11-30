@@ -53,6 +53,8 @@ button:disabled{opacity:.35;cursor:default}
 @media (prefers-reduced-motion:reduce){.tile{animation:none!important}}
 .sum{font:.72rem/1.25 var(--mono);color:var(--muted)}
 .sum b{display:block;color:var(--fg);font-size:.82rem}
+.row .hint{font-size:.8rem;line-height:1.2;padding:4px 2px;height:52px;border-style:dashed;color:var(--muted)}
+#hints{margin:0;padding:10px 12px 10px 30px;border:1px dashed var(--line);border-radius:5px;font-size:.9rem}
 #msg{min-height:1.5em;margin:0;text-align:center;font-weight:500}
 #keys{display:flex;flex-direction:column;gap:10px}
 .cores{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
@@ -95,6 +97,7 @@ details ul{padding-left:18px;margin:8px 0}
   </section>
 
   <div id="board" aria-label="Guesses"></div>
+  <ol id="hints" aria-live="polite" hidden></ol>
   <p id="msg" role="status"></p>
   <section id="result" hidden></section>
 
@@ -118,6 +121,7 @@ details ul{padding-left:18px;margin:8px 0}
       <li><span class="chip miss">✕</span> not in the answer. On a core, the arrow points to a heavier (▲) or lighter (▼) noble gas.</li>
       <li>The number beside each Classic guess is your total electrons, with an arrow toward the answer's total.</li>
       <li><b>Quiz:</b> you are given the element and get one answer, marked right or wrong.</li>
+      <li>Stuck? The <b>Hint</b> button beside your row reveals one clue at a time. It is optional.</li>
       <li>Enter subshells in any order. They are sorted by shell when you submit, as in [Ar] 3d⁶ 4s².</li>
       <li>Answers run from boron to curium and use observed configurations, including exceptions such as Cr and Cu.</li>
       <li>On a keyboard, type <b>ar 3d6 4s2</b> and press Enter.</li>
@@ -169,10 +173,29 @@ const $=id=>document.getElementById(id);
 let fresh=false, mode, G, draft=[], buf="", armed=false;
 const games={}, tally={right:0,asked:0};
 
+// Classic hints narrow down the element; Quiz hints help build its configuration
+function hintList(){
+  const z=G.z, a=G.ans, core=a[0].core, base=total([a[0]]), pos=z-base;
+  const period=CORES.findIndex(c=>c[0]===core)+2;
+  if(mode==="quiz")return[
+    "Start from the "+core+" core, which leaves "+(z-base)+" electrons to place.",
+    "The subshells are "+a.slice(1).map(t=>t.sub).join(", ")+".",
+    EXC[z]?"It is an exception to the usual Aufbau filling order.":"It follows the usual Aufbau filling order.",
+    a[1].sub+" holds "+a[1].n+(a[1].n===1?" electron.":" electrons.")];
+  const series=z>=57&&z<=71?["lanthanide",57]:z>=89?["actinide",89]:null;
+  let where;
+  if(series)where=["It is an "+series[0]+" in period "+period+".","It is number "+(z-series[1]+1)+" of 15 in the "+series[0]+" series."];
+  else{
+    const group=period<4?(pos<3?pos:pos+10):period<6||pos<3?pos:pos-14;
+    where=["It is in period "+period+", in the "+(group<3?"s":group<13?"d":"p")+"-block.","It is in group "+group+"."];
+  }
+  if(series&&series[0]==="lanthanide")where[0]="It is a lanthanide in period 6.";
+  return[...where,"Its noble gas core is "+core+".","The element is "+NAME[z-1].toLowerCase()+"."];
+}
 function newGame(m){
   const prev=games[m]&&games[m].z;
   let z;do z=5+Math.floor(Math.random()*92);while(z===prev);
-  return{z,ans:config(z),guesses:[],done:false,draft:[]};
+  return{z,ans:config(z),guesses:[],done:false,draft:[],hints:0};
 }
 function show(m){
   if(G)G.draft=draft;
@@ -251,7 +274,7 @@ function render(){
   const board=$("board");board.innerHTML="";
   const rows=G.guesses.length+(done?0:1);
   for(let r=0;r<rows;r++){
-    const g=G.guesses[r], active=!g, row=el("div",quiz?"row solo":"row"), tiles=el("div","tiles");
+    const g=G.guesses[r], active=!g, row=el("div",quiz&&g?"row solo":"row"), tiles=el("div","tiles");
     const marks=g&&!quiz?score(g,G.ans):null;
     for(let i=0;i<G.ans.length;i++){
       const t=g?g[i]:draft[i];
@@ -265,13 +288,19 @@ function render(){
       tiles.append(tile);
     }
     row.append(tiles);
-    if(!quiz){
+    if(active){
+      const max=hintList().length, b=el("button","hint",G.hints<max?"Hint<br>"+G.hints+"/"+max:"No more<br>hints");
+      b.disabled=G.hints>=max;b.onclick=()=>{G.hints++;render()};row.append(b);
+    }else if(!quiz){
       let s="";
       if(g){const n=total(g);s="<b>"+n+" e⁻ "+(n<z?"▲":n>z?"▼":"✓")+"</b>"+(KNOWN[key(g)]?SYM[KNOWN[key(g)]-1]:"no match")}
       row.append(el("div","sum",s));
     }
     board.append(row);
   }
+
+  const hints=$("hints");hints.hidden=done||!G.hints;
+  hints.innerHTML=hintList().slice(0,G.hints).map(h=>"<li>"+h+"</li>").join("");
 
   const best={}, rank={miss:1,near:2,hit:3};
   if(!quiz)G.guesses.forEach(g=>score(g,G.ans).forEach((m,i)=>{const k=g[i].core||g[i].sub;if(!best[k]||rank[m.s]>rank[best[k]])best[k]=m.s}));
